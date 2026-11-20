@@ -1,5 +1,5 @@
 {
-  "extends": "./.nuxt/tsconfig.json",
+  "extends": "./.nuxt/tsconfig.node.json",
   "compilerOptions": {
     "tsBuildInfoFile": "./.nuxt/tsconfig.test.tsbuildinfo"
   },
@@ -8,5 +8,9 @@
     "./.nuxt/nuxt.node.d.ts",
     "./test",
     "./*.config.*"
+  ],
+  "exclude": [
+    "./test/nuxt",
+    "./test/fixtures"
   ]
 }

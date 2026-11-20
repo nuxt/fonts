@@ -1,0 +1,11 @@
+{
+  "extends": "./.nuxt/tsconfig.server.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./.nuxt/tsconfig.nitro.tsbuildinfo"
+  },
+  "include": [
+    "./.nuxt/types/nitro-nuxt.d.ts",
+    "./.nuxt/types/nitro.d.ts",
+    "./src/runtime/nitro"
+  ]
+}
