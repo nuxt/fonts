@@ -47,8 +47,8 @@
     "types": "./dist/types.d.mts"
   },
   "scripts": {
-    "build": "nuxt-module-build prepare && tsdown",
-    "prepack": "nuxt-module-build prepare && tsdown",
+    "build": "tsdown",
+    "prepack": "tsdown",
     "dev": "nuxt dev playgrounds/basic",
     "dev:nuxt5": "pnpm -C playgrounds/nuxt5 dev",
     "dev:scss": "nuxt dev playgrounds/scss",
