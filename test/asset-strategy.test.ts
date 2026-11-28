@@ -145,6 +145,40 @@ describe('asset strategy', () => {
     }
   })
 
+  it('writes the other fonts when one font fails with `throwOnError` set', async () => {
+    const { context, nuxt } = await resolveStrategy({ dev: true })
+    const cacheDir = join(nuxt.options.buildDir, 'cache', 'fonts')
+    const broken = join(cacheDir, 'broken.woff2')
+    const valid = join(cacheDir, 'valid.woff2')
+    const setItemRaw = storage.setItemRaw
+
+    // the same font fails on every pass, while the later one is fine
+    storage.setItemRaw = async (key: string, ...args: never[]) => {
+      if (key.includes('broken')) {
+        throw new Error('storage unavailable')
+      }
+      return setItemRaw(key, ...args)
+    }
+    try {
+      context.renderedFontURLs.set('broken.woff2', { url: fontURL })
+      context.renderedFontURLs.set('valid.woff2', { url: fontURL })
+
+      for (let attempt = 0; attempt < 100 && !existsSync(valid); attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 25))
+      }
+
+      // `throwOnError` still rejects the pass (logged in development), but only after
+      // every other font was written
+      expect.soft(existsSync(valid)).toBe(true)
+      expect.soft(existsSync(broken)).toBe(false)
+    }
+    finally {
+      storage.setItemRaw = setItemRaw
+      await rm(broken, { force: true })
+      await rm(valid, { force: true })
+    }
+  })
+
   it('serves fonts from a public path in development', async () => {
     const { context, buildAssets } = await resolveStrategy({ dev: true })
 

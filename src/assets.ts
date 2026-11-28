@@ -218,36 +218,42 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
     }
 
     let banner = false
+    const failures: { font: RenderedFont, error: Error }[] = []
     for (const [filename, font] of context.renderedFontURLs) {
       if (downloaded.has(filename)) {
         continue
       }
       const key = 'data:fonts:' + filename
-      // Use storage to cache the font data between builds
-      let res = await storage.getItemRaw<Buffer>(key)
-      if (!res) {
-        if (!banner) {
-          banner = true
-          logger.info('Downloading fonts...')
-        }
-        logger.log(styleText('gray', '  ├─ ' + font.url))
-        try {
-          res = await readFontData(font, nuxt.options.rootDir)
-        }
-        catch (error) {
-          if (throwOnError) {
-            throw error
+      try {
+        // Use storage to cache the font data between builds
+        let res = await storage.getItemRaw<Buffer>(key)
+        if (!res) {
+          if (!banner) {
+            banner = true
+            logger.info('Downloading fonts...')
           }
-          logger.warn(`${(error as Error).message} This font will be missing from your build. Set \`fonts.throwOnError\` to \`true\` to fail the build instead.`)
-          continue
+          logger.log(styleText('gray', '  ├─ ' + font.url))
+          res = await readFontData(font, nuxt.options.rootDir)
+          await storage.setItemRaw(key, res)
         }
-        await storage.setItemRaw(key, res)
+        await fsp.writeFile(join(cacheDir, filename), res)
+        downloaded.add(filename)
       }
-      await fsp.writeFile(join(cacheDir, filename), res)
-      downloaded.add(filename)
+      catch (error) {
+        // one font failing must not keep the others out of the cache
+        failures.push({ font, error: error as Error })
+      }
     }
     if (banner) {
       logger.success('Fonts downloaded and cached.')
+    }
+    if (failures.length > 0) {
+      if (throwOnError) {
+        throw failures[0]!.error
+      }
+      for (const { font, error } of failures) {
+        logger.warn(`${error.message} This font will be missing from your build. Set \`fonts.throwOnError\` to \`true\` to fail the build instead. (${font.url})`)
+      }
     }
   }
 
