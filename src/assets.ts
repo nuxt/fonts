@@ -127,7 +127,7 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
     const set = context.renderedFontURLs.set.bind(context.renderedFontURLs)
     context.renderedFontURLs.set = (filename, font) => {
       const result = set(filename, font)
-      flush().catch(() => {})
+      flush().catch(error => logger.warn(`Failed to download fonts in development: ${error?.message || error}`))
       return result
     }
   }
@@ -204,8 +204,10 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
   const downloaded = new Set<string>()
   let queue = Promise.resolve()
   const flush = () => {
-    queue = queue.then(downloadFonts)
-    return queue
+    const pass = queue.then(downloadFonts)
+    // a failed pass must not stop later passes from downloading fonts
+    queue = pass.catch(() => {})
+    return pass
   }
 
   // TODO: refactor to use nitro storage when it can be cached between builds

@@ -115,6 +115,36 @@ describe('asset strategy', () => {
     }
   })
 
+  it('keeps downloading later fonts after a failed pass in development', async () => {
+    const { context, nuxt } = await resolveStrategy({ dev: true })
+    const cacheDir = join(nuxt.options.buildDir, 'cache', 'fonts')
+    const failed = join(cacheDir, 'failed.woff2')
+    const later = join(cacheDir, 'later.woff2')
+    const setItemRaw = storage.setItemRaw
+
+    // the first pass rejects while caching the font, after the font itself was read
+    storage.setItemRaw = async () => {
+      storage.setItemRaw = setItemRaw
+      throw new Error('storage unavailable')
+    }
+    try {
+      context.renderedFontURLs.set('failed.woff2', { url: fontURL })
+      context.renderedFontURLs.set('later.woff2', { url: fontURL })
+
+      for (let attempt = 0; attempt < 100 && !existsSync(later); attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 25))
+      }
+
+      // the failed font is retried by the next pass, and the next pass still runs
+      expect.soft(existsSync(later)).toBe(true)
+    }
+    finally {
+      storage.setItemRaw = setItemRaw
+      await rm(failed, { force: true })
+      await rm(later, { force: true })
+    }
+  })
+
   it('serves fonts from a public path in development', async () => {
     const { context, buildAssets } = await resolveStrategy({ dev: true })
 
