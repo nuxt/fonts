@@ -1,9 +1,9 @@
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { existsSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createApp, toNodeListener } from 'h3'
 import { runWithNuxtContext } from '@nuxt/kit'
-import type { DevServerHandler, Nuxt } from '@nuxt/schema'
+import type { Nuxt } from '@nuxt/schema'
 import type { NormalizeFontDataContext } from 'fontless'
 
 import { setupPublicAssetStrategy } from '../src/assets.ts'
@@ -94,46 +94,24 @@ describe('asset strategy', () => {
     expect(context.assetsBaseURL).toBe('/my-fonts')
   })
 
-  it('serves fonts in development with the `nuxt` dev handler variant on nitro v3', async () => {
-    const { context, nuxt } = await resolveStrategy({ dev: true, nitroMajor: 3 })
-    context.renderedFontURLs.set('custom.woff2', { url: fontURL })
+  it('downloads rendered fonts into the public asset directory in development', async () => {
+    // Nitro serves this directory as a public asset directory, which works whichever process
+    // the dev server runs in; an inline dev handler is dropped on Nitro v3, which runs the
+    // dev server in a worker that cannot read the module's state.
+    for (const nitroMajor of [2, 3] as const) {
+      const { context, nuxt } = await resolveStrategy({ dev: true, nitroMajor })
+      const cacheDir = join(nuxt.options.buildDir, 'cache', 'fonts')
+      const file = join(cacheDir, `custom-${nitroMajor}.woff2`)
+      context.renderedFontURLs.set(`custom-${nitroMajor}.woff2`, { url: fontURL })
 
-    const [entry] = nuxt.options.devServerHandlers as DevServerHandler[]
-    expect(nuxt.options.devServerHandlers).toHaveLength(1)
-    expect(entry!.route).toBe('/_fonts/**')
+      for (let attempt = 0; attempt < 100 && !existsSync(file); attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 25))
+      }
 
-    const handler = entry!.handler as (event: { req: Request }) => Promise<Response>
-    const found = await handler({ req: new Request('http://localhost/_fonts/custom.woff2') })
-    expect(found.status).toBe(200)
-    expect(found.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
-    expect((await found.arrayBuffer()).byteLength).toBeGreaterThan(0)
-
-    const missing = await handler({ req: new Request('http://localhost/_fonts/missing.woff2') })
-    expect(missing.status).toBe(404)
-  })
-
-  it('serves fonts in development with the `nitro2` dev handler variant on nitro v2', async () => {
-    const { context, nuxt } = await resolveStrategy({ dev: true, nitroMajor: 2 })
-    context.renderedFontURLs.set('custom.woff2', { url: fontURL })
-
-    const app = createApp()
-    for (const entry of nuxt.options.devServerHandlers as DevServerHandler[]) {
-      app.use(entry.route!.replace(/\/\*\*$/, ''), entry.handler as never)
-    }
-    const server = createServer(toNodeListener(app)).listen(0, '127.0.0.1')
-    await new Promise(resolve => server.once('listening', resolve))
-    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-    try {
-      const found = await fetch(`${origin}/_fonts/custom.woff2`)
-      expect(found.status).toBe(200)
-      expect(found.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
-      expect((await found.arrayBuffer()).byteLength).toBeGreaterThan(0)
-
-      const missing = await fetch(`${origin}/_fonts/missing.woff2`)
-      expect(missing.status).toBe(404)
-    }
-    finally {
-      server.close()
+      expect.soft(nuxt.options.devServerHandlers).toHaveLength(0)
+      expect.soft(nuxt.options.nitro.publicAssets?.[0]?.baseURL).toBe('/_fonts')
+      expect.soft(existsSync(file)).toBe(true)
+      await rm(file, { force: true })
     }
   })
 
