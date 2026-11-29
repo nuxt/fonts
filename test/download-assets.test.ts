@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { runWithNuxtContext } from '@nuxt/kit'
 import type { Nuxt } from '@nuxt/schema'
@@ -146,5 +146,40 @@ describe('font output directory', () => {
     await build.bundle()
 
     expect(await readdir(cacheDir)).toEqual(['CustomFont.woff2'])
+  })
+
+  it('should write the other fonts when one download fails', async () => {
+    mocks.downloadFont.mockImplementation((url: string) => url.endsWith('Broken.woff2')
+      ? Promise.reject(new Error('fetch failed'))
+      : Promise.resolve(Buffer.from('font')))
+
+    const build = await setupBuild()
+    build.render('Broken.woff2', { url: 'https://example.com/Broken.woff2' })
+    build.render('CustomFont.woff2', { url: 'https://example.com/CustomFont.woff2' })
+
+    await expect(build.bundle()).rejects.toThrow('fetch failed')
+    expect(await readFile(join(cacheDir, 'CustomFont.woff2'), 'utf8')).toBe('font')
+    expect(await readFile(join(cacheDir, 'Broken.woff2'), 'utf8')).toBe('')
+  })
+
+  it('should keep downloading fonts in a later pass after one fails', async () => {
+    let failed = false
+    mocks.downloadFont.mockImplementation((url: string) => {
+      if (url.endsWith('Broken.woff2') && !failed) {
+        failed = true
+        return Promise.reject(new Error('fetch failed'))
+      }
+      return Promise.resolve(Buffer.from('font'))
+    })
+
+    const build = await setupBuild()
+    build.render('Broken.woff2', { url: 'https://example.com/Broken.woff2' })
+
+    await expect(build.bundle()).rejects.toThrow('fetch failed')
+    build.render('CustomFont.woff2', { url: 'https://example.com/CustomFont.woff2' })
+    await build.bundleServer()
+
+    expect(await readFile(join(cacheDir, 'Broken.woff2'), 'utf8')).toBe('font')
+    expect(await readFile(join(cacheDir, 'CustomFont.woff2'), 'utf8')).toBe('font')
   })
 })

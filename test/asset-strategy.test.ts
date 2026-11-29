@@ -1,12 +1,12 @@
-import { existsSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
+import { createApp, toNodeListener } from 'h3'
 import { runWithNuxtContext } from '@nuxt/kit'
-import type { Nuxt } from '@nuxt/schema'
+import type { DevServerHandler, Nuxt } from '@nuxt/schema'
 import type { NormalizeFontDataContext } from 'fontless'
 
-import { setupPublicAssetStrategy, whenFontDownloadsSettled } from '../src/assets.ts'
+import { setupPublicAssetStrategy } from '../src/assets.ts'
 import type { ModuleOptions } from '../src/types.ts'
 
 interface StrategyOptions {
@@ -17,10 +17,7 @@ interface StrategyOptions {
   routeRules?: Nuxt['options']['routeRules']
 }
 
-const storage: {
-  getItemRaw: () => Promise<null>
-  setItemRaw: (key: string, ...args: never[]) => Promise<void>
-} = {
+const storage = {
   getItemRaw: async () => null,
   setItemRaw: async () => {},
 }
@@ -97,101 +94,50 @@ describe('asset strategy', () => {
     expect(context.assetsBaseURL).toBe('/my-fonts')
   })
 
-  it('downloads rendered fonts into the public asset directory in development', async () => {
-    // Nitro serves this directory as a public asset directory, which works whichever process
-    // the dev server runs in; an inline dev handler is dropped on Nitro v3, which runs the
-    // dev server in a worker that cannot read the module's state.
-    for (const nitroMajor of [2, 3] as const) {
-      const { context, nuxt } = await resolveStrategy({ dev: true, nitroMajor })
-      const cacheDir = join(nuxt.options.buildDir, 'cache', 'fonts')
-      const file = join(cacheDir, `custom-${nitroMajor}.woff2`)
-      context.renderedFontURLs.set(`custom-${nitroMajor}.woff2`, { url: fontURL })
+  it('serves fonts in development with the `nuxt` dev handler variant on nitro v3', async () => {
+    const { context, nuxt } = await resolveStrategy({ dev: true, nitroMajor: 3 })
+    context.renderedFontURLs.set('custom.woff2', { url: fontURL })
 
-      for (let attempt = 0; attempt < 100 && !existsSync(file); attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 25))
-      }
+    const [entry] = nuxt.options.devServerHandlers as DevServerHandler[]
+    expect(nuxt.options.devServerHandlers).toHaveLength(1)
+    expect(entry!.route).toBe('/_fonts/**')
+    // Nitro mounts dev handlers as routes, behind the dev server middleware that answers
+    // every request, so this one has to be middleware to see font requests at all
+    expect(entry!.middleware).toBe(true)
 
-      expect.soft(nuxt.options.devServerHandlers).toHaveLength(0)
-      expect.soft(nuxt.options.nitro.publicAssets?.[0]?.baseURL).toBe('/_fonts')
-      expect.soft(existsSync(file)).toBe(true)
-      await rm(file, { force: true })
-    }
+    const handler = entry!.handler as (event: { req: Request }) => Promise<Response>
+    const found = await handler({ req: new Request('http://localhost/_fonts/custom.woff2') })
+    expect(found.status).toBe(200)
+    expect(found.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+    expect((await found.arrayBuffer()).byteLength).toBeGreaterThan(0)
+
+    const missing = await handler({ req: new Request('http://localhost/_fonts/missing.woff2') })
+    expect(missing.status).toBe(404)
   })
 
-  it('keeps downloading later fonts after a failed pass in development', async () => {
-    const { context, nuxt } = await resolveStrategy({ dev: true })
-    const cacheDir = join(nuxt.options.buildDir, 'cache', 'fonts')
-    const failed = join(cacheDir, 'failed.woff2')
-    const later = join(cacheDir, 'later.woff2')
-    const setItemRaw = storage.setItemRaw
+  it('serves fonts in development with the `nitro2` dev handler variant on nitro v2', async () => {
+    const { context, nuxt } = await resolveStrategy({ dev: true, nitroMajor: 2 })
+    context.renderedFontURLs.set('custom.woff2', { url: fontURL })
 
-    // the first pass rejects while caching the font, after the font itself was read
-    storage.setItemRaw = async () => {
-      storage.setItemRaw = setItemRaw
-      throw new Error('storage unavailable')
+    const app = createApp()
+    for (const entry of nuxt.options.devServerHandlers as DevServerHandler[]) {
+      app.use(entry.route!.replace(/\/\*\*$/, ''), entry.handler as never)
     }
+    const server = createServer(toNodeListener(app)).listen(0, '127.0.0.1')
+    await new Promise(resolve => server.once('listening', resolve))
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     try {
-      context.renderedFontURLs.set('failed.woff2', { url: fontURL })
-      context.renderedFontURLs.set('later.woff2', { url: fontURL })
+      const found = await fetch(`${origin}/_fonts/custom.woff2`)
+      expect(found.status).toBe(200)
+      expect(found.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+      expect((await found.arrayBuffer()).byteLength).toBeGreaterThan(0)
 
-      for (let attempt = 0; attempt < 100 && !existsSync(later); attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 25))
-      }
-
-      // the failed font is retried by the next pass, and the next pass still runs
-      expect.soft(existsSync(later)).toBe(true)
+      const missing = await fetch(`${origin}/_fonts/missing.woff2`)
+      expect(missing.status).toBe(404)
     }
     finally {
-      storage.setItemRaw = setItemRaw
-      await rm(failed, { force: true })
-      await rm(later, { force: true })
+      server.close()
     }
-  })
-
-  it('writes the other fonts when one font fails with `throwOnError` set', async () => {
-    const { context, nuxt } = await resolveStrategy({ dev: true })
-    const cacheDir = join(nuxt.options.buildDir, 'cache', 'fonts')
-    const broken = join(cacheDir, 'broken.woff2')
-    const valid = join(cacheDir, 'valid.woff2')
-    const setItemRaw = storage.setItemRaw
-
-    // the same font fails on every pass, while the later one is fine
-    storage.setItemRaw = async (key: string, ...args: never[]) => {
-      if (key.includes('broken')) {
-        throw new Error('storage unavailable')
-      }
-      return setItemRaw(key, ...args)
-    }
-    try {
-      context.renderedFontURLs.set('broken.woff2', { url: fontURL })
-      context.renderedFontURLs.set('valid.woff2', { url: fontURL })
-
-      for (let attempt = 0; attempt < 100 && !existsSync(valid); attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 25))
-      }
-
-      // `throwOnError` still rejects the pass (logged in development), but only after
-      // every other font was written
-      expect.soft(existsSync(valid)).toBe(true)
-      expect.soft(existsSync(broken)).toBe(false)
-    }
-    finally {
-      storage.setItemRaw = setItemRaw
-      await rm(broken, { force: true })
-      await rm(valid, { force: true })
-    }
-  })
-
-  it('resolves `whenFontDownloadsSettled` once a rendered font is written', async () => {
-    const { context, nuxt } = await resolveStrategy({ dev: true })
-    const file = join(nuxt.options.buildDir, 'cache', 'fonts', 'awaited.woff2')
-
-    context.renderedFontURLs.set('awaited.woff2', { url: fontURL })
-    // the CSS that points at the font awaits this, so the first request cannot race the write
-    await whenFontDownloadsSettled()
-
-    expect(existsSync(file)).toBe(true)
-    await rm(file, { force: true })
   })
 
   it('serves fonts from a public path in development', async () => {

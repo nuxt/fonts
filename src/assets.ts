@@ -4,9 +4,9 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { fileURLToPath } from 'node:url'
 import { styleText } from 'node:util'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { addVitePlugin, extendRouteRules, useNuxt } from '@nuxt/kit'
+import { addDevServerHandler, addVitePlugin, extendRouteRules, useNuxt } from '@nuxt/kit'
 import type { NitroConfig } from '@nuxt/schema'
-import { createEvent, createError, sendWebResponse, toWebRequest } from 'h3'
+import { eventHandler, createEvent, createError, sendWebResponse, toWebRequest } from 'h3'
 import { defu } from 'defu'
 import type { ViteDevServer } from 'vite'
 import { decodePath, hasProtocol, joinURL, parseURL, withoutBase, withoutLeadingSlash } from 'ufo'
@@ -29,13 +29,6 @@ interface PublicAssetStrategyOptions {
 
 /** Hands a font file to Vite's asset pipeline, returning a placeholder Vite rewrites into a URL. */
 export const assetEmitter = new AsyncLocalStorage<(file: string) => string>()
-
-let pendingFontDownloads: Promise<unknown> = Promise.resolve()
-
-/** Resolves once the fonts rendered so far have been written to the cache directory. */
-export function whenFontDownloadsSettled() {
-  return pendingFontDownloads
-}
 
 export interface BuildAssetStrategy {
   /** The bundle file name a font file is emitted as, relative to the client output root. */
@@ -126,21 +119,19 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
   }
 
   const devRoute = joinURL(nuxt.options.runtimeConfig.app.baseURL || nuxt.options.app.baseURL, context.assetsBaseURL)
-  // Nitro serves the cache directory as a public asset directory in both dev and build, but
-  // a dev server handler cannot be used for fonts: Nitro v3 runs the dev server in a worker,
-  // where it drops inline function handlers and cannot read this module's state. So in dev we
-  // download each rendered font into that directory instead, and Nitro serves it from there.
-  if (nuxt.options.dev) {
-    const set = context.renderedFontURLs.set.bind(context.renderedFontURLs)
-    context.renderedFontURLs.set = (filename, font) => {
-      const result = set(filename, font)
-      pendingFontDownloads = flush().catch(error => logger.warn(`Failed to download fonts in development: ${error?.message || error}`))
-      return result
-    }
-  }
+  // Nitro v3 mounts dev handlers as routes, behind the dev server's own middleware, which
+  // answers every request, so this has to be middleware to see font requests at all.
+  addDevServerHandler({
+    route: joinURL(devRoute, '**'),
+    middleware: true,
+    handler: {
+      nuxt: event => serveFont(event.req),
+      nitro2: eventHandler(event => serveFont(toWebRequest(event))),
+    },
+  })
 
-  // the vite dev server answers requests for paths that look like static files itself, before
-  // nitro serves its public assets, so fonts are served from here too. the plugin
+  // the vite dev server sits in front of the nitro dev handlers and answers requests for
+  // paths that look like static files itself, so fonts are served from here too. the plugin
   // is registered for every environment as `configureServer` is only called for plugins
   // that are not scoped to a single one
   addVitePlugin({
@@ -182,8 +173,8 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
   const emitted = new Set<string>()
   const toFileName = (file: string) => withoutLeadingSlash(joinURL(assetsBaseURL, file))
 
-  await fsp.mkdir(cacheDir, { recursive: true })
   if (!nuxt.options.dev) {
+    await fsp.mkdir(cacheDir, { recursive: true })
     // each bundler environment transforms the same styles, so a font may already have been
     // downloaded by the time a later environment renders it again
     context.callback = (filename, url) => {
