@@ -261,6 +261,8 @@ export default defineNuxtModule<ModuleOptions>({
       return [...new Set([...urls].map(url => withoutBase(buildAssets?.publicURLs.get(url) ?? url, base)))]
     }
 
+    const globalFamilies = new Set((options.families || []).map(family => family.name).filter(name => getFamilyOverride(options.families, name)?.global))
+
     async function generateGlobalCSS() {
       let css = ''
       const usages: FontFamilyUsage[] = []
@@ -296,25 +298,38 @@ export default defineNuxtModule<ModuleOptions>({
       return css
     }
 
-    if (nuxt.options.builder === '@nuxt/vite-builder') {
-      nuxt.options.css.push('#build/nuxt-fonts-global.css')
-      addTemplate({
-        filename: 'nuxt-fonts-global.css',
-        // Seemingly necessary to allow vite to process file 🤔
-        write: true,
-        getContents: generateGlobalCSS,
-      })
+    let globalCSS: Promise<string> | undefined
+    function generateGlobalCSSOnce() {
+      return globalCSS ??= generateGlobalCSS()
     }
-    else {
-      // Nuxt's virtual module layer hands webpack and rspack a JavaScript module for a
-      // `.css` request, so the stylesheet is written to disk for them instead.
-      const file = join(nuxt.options.buildDir, 'nuxt-fonts-global.css')
-      nuxt.options.css.push(file)
-      nuxt.hook('build:before', async () => {
-        await mkdir(dirname(file), { recursive: true })
-        await writeFile(file, await generateGlobalCSS(), 'utf8')
-      })
-    }
+
+    // Builders read `nuxt.options.css` when the build starts, so whether the stylesheet
+    // will contain any rules is settled here, before that.
+    nuxt.hook('ready', async () => {
+      if (globalFamilies.size === 0 || !(await generateGlobalCSSOnce())) {
+        return
+      }
+
+      if (nuxt.options.builder === '@nuxt/vite-builder') {
+        nuxt.options.css.push('#build/nuxt-fonts-global.css')
+        addTemplate({
+          filename: 'nuxt-fonts-global.css',
+          // Seemingly necessary to allow vite to process file 🤔
+          write: true,
+          getContents: generateGlobalCSSOnce,
+        })
+      }
+      else {
+        // Nuxt's virtual module layer hands webpack and rspack a JavaScript module for a
+        // `.css` request, so the stylesheet is written to disk for them instead.
+        const file = join(nuxt.options.buildDir, 'nuxt-fonts-global.css')
+        nuxt.options.css.push(file)
+        nuxt.hook('build:before', async () => {
+          await mkdir(dirname(file), { recursive: true })
+          await writeFile(file, await generateGlobalCSSOnce(), 'utf8')
+        })
+      }
+    })
 
     let viteEntry: string | undefined
     nuxt.hook('vite:extend', (ctx) => {
@@ -394,7 +409,7 @@ export default defineNuxtModule<ModuleOptions>({
       processCSSVariables: options.experimental?.processCSSVariables ?? options.processCSSVariables,
       selectFontsToPreload: resolveFontsToPreload,
       exposeUsage: devtools?.exposeUsage,
-      globalFamilies: new Set((options.families || []).map(family => family.name).filter(name => getFamilyOverride(options.families, name)?.global)),
+      globalFamilies,
       async resolveFontFace(fontFamily, fallbackOptions) {
         // Declarations in bundled stylesheets may already have been transformed.
         if (fallbackOptions?.fallbacks.some(fallback => fallback.startsWith(`${fontFamily} Fallback: `))) {
