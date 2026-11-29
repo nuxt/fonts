@@ -7,7 +7,7 @@ import type { ResolvedConfig, Rollup } from 'vite'
 
 import { transformCSS } from 'fontless'
 import type { FontFamilyInjectionPluginOptions } from 'fontless'
-import { assetEmitter } from '../assets.ts'
+import { assetEmitter, whenFontDownloadsSettled } from '../assets.ts'
 import type { BuildAssetStrategy } from '../assets.ts'
 import { logger } from '../logger.ts'
 
@@ -52,6 +52,9 @@ export const FontFamilyInjectionPlugin = (options: FontFamilyInjectionPluginNuxt
     const s = emit
       ? await assetEmitter.run(emit, () => transformCSS(options, code, id))
       : await transformCSS(options, code, id)
+
+    // in development, write the referenced fonts before the CSS that points at them is served
+    await whenFontDownloadsSettled()
 
     if (s.hasChanged()) {
       if (options.hoistedFontFaces && options.hoistsFontFaces?.() && options.isGlobalStylesheet?.(id.replace(/\?.*$/, ''))) {

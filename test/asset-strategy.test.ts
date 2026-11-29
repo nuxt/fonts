@@ -6,7 +6,7 @@ import { runWithNuxtContext } from '@nuxt/kit'
 import type { Nuxt } from '@nuxt/schema'
 import type { NormalizeFontDataContext } from 'fontless'
 
-import { setupPublicAssetStrategy } from '../src/assets.ts'
+import { setupPublicAssetStrategy, whenFontDownloadsSettled } from '../src/assets.ts'
 import type { ModuleOptions } from '../src/types.ts'
 
 interface StrategyOptions {
@@ -17,7 +17,10 @@ interface StrategyOptions {
   routeRules?: Nuxt['options']['routeRules']
 }
 
-const storage = {
+const storage: {
+  getItemRaw: () => Promise<null>
+  setItemRaw: (key: string, ...args: never[]) => Promise<void>
+} = {
   getItemRaw: async () => null,
   setItemRaw: async () => {},
 }
@@ -177,6 +180,18 @@ describe('asset strategy', () => {
       await rm(broken, { force: true })
       await rm(valid, { force: true })
     }
+  })
+
+  it('resolves `whenFontDownloadsSettled` once a rendered font is written', async () => {
+    const { context, nuxt } = await resolveStrategy({ dev: true })
+    const file = join(nuxt.options.buildDir, 'cache', 'fonts', 'awaited.woff2')
+
+    context.renderedFontURLs.set('awaited.woff2', { url: fontURL })
+    // the CSS that points at the font awaits this, so the first request cannot race the write
+    await whenFontDownloadsSettled()
+
+    expect(existsSync(file)).toBe(true)
+    await rm(file, { force: true })
   })
 
   it('serves fonts from a public path in development', async () => {

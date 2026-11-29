@@ -30,6 +30,13 @@ interface PublicAssetStrategyOptions {
 /** Hands a font file to Vite's asset pipeline, returning a placeholder Vite rewrites into a URL. */
 export const assetEmitter = new AsyncLocalStorage<(file: string) => string>()
 
+let pendingFontDownloads: Promise<unknown> = Promise.resolve()
+
+/** Resolves once the fonts rendered so far have been written to the cache directory. */
+export function whenFontDownloadsSettled() {
+  return pendingFontDownloads
+}
+
 export interface BuildAssetStrategy {
   /** The bundle file name a font file is emitted as, relative to the client output root. */
   fileName: (file: string) => string
@@ -127,7 +134,7 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
     const set = context.renderedFontURLs.set.bind(context.renderedFontURLs)
     context.renderedFontURLs.set = (filename, font) => {
       const result = set(filename, font)
-      flush().catch(error => logger.warn(`Failed to download fonts in development: ${error?.message || error}`))
+      pendingFontDownloads = flush().catch(error => logger.warn(`Failed to download fonts in development: ${error?.message || error}`))
       return result
     }
   }
