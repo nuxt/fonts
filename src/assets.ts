@@ -6,7 +6,7 @@ import { styleText } from 'node:util'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { addDevServerHandler, addVitePlugin, extendRouteRules, useNuxt } from '@nuxt/kit'
 import type { NitroConfig } from '@nuxt/schema'
-import { eventHandler, createEvent, createError, sendWebResponse, toWebRequest } from 'h3'
+import { eventHandler, createEvent, sendWebResponse, toWebRequest } from 'h3'
 import { defu } from 'defu'
 import type { ViteDevServer } from 'vite'
 import { decodePath, hasProtocol, joinURL, parseURL, withoutBase, withoutLeadingSlash } from 'ufo'
@@ -106,7 +106,8 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
     const filename = new URL(request.url).pathname.split('/').pop()!
     const font = context.renderedFontURLs.get(filename)
     if (!font) {
-      return new Response(null, { status: 404 })
+      // answering would shadow a public file of the same name, so leave it to the dev server
+      return
     }
     const res = await readFont(filename, font)
     return new Response(new Uint8Array(res), {
@@ -141,8 +142,8 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
         try {
           const h3evt = createEvent(req, res)
           const response = await serveFont(toWebRequest(h3evt))
-          if (response.status === 404) {
-            return next(createError({ statusCode: 404 }))
+          if (!response) {
+            return next()
           }
           await sendWebResponse(h3evt, response)
         }

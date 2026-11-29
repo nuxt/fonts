@@ -105,14 +105,15 @@ describe('asset strategy', () => {
     // every request, so this one has to be middleware to see font requests at all
     expect(entry!.middleware).toBe(true)
 
-    const handler = entry!.handler as (event: { req: Request }) => Promise<Response>
+    const handler = entry!.handler as (event: { req: Request }) => Promise<Response | undefined>
     const found = await handler({ req: new Request('http://localhost/_fonts/custom.woff2') })
-    expect(found.status).toBe(200)
-    expect(found.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
-    expect((await found.arrayBuffer()).byteLength).toBeGreaterThan(0)
+    expect(found!.status).toBe(200)
+    expect(found!.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+    expect((await found!.arrayBuffer()).byteLength).toBeGreaterThan(0)
 
     const missing = await handler({ req: new Request('http://localhost/_fonts/missing.woff2') })
-    expect(missing.status).toBe(404)
+    // no response, so the request falls through to Nitro's public assets
+    expect(missing).toBeUndefined()
   })
 
   it('serves fonts in development with the `nitro2` dev handler variant on nitro v2', async () => {
