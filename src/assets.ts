@@ -6,7 +6,7 @@ import { styleText } from 'node:util'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { addDevServerHandler, addVitePlugin, extendRouteRules, useNuxt } from '@nuxt/kit'
 import type { NitroConfig } from '@nuxt/schema'
-import { eventHandler, createEvent, createError, sendWebResponse, toWebRequest } from 'h3'
+import { eventHandler, createEvent, sendWebResponse, toWebRequest } from 'h3'
 import { defu } from 'defu'
 import type { ViteDevServer } from 'vite'
 import { decodePath, hasProtocol, joinURL, parseURL, withoutBase, withoutLeadingSlash } from 'ufo'
@@ -106,7 +106,8 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
     const filename = new URL(request.url).pathname.split('/').pop()!
     const font = context.renderedFontURLs.get(filename)
     if (!font) {
-      return new Response(null, { status: 404 })
+      // answering would shadow a public file of the same name, so leave it to the dev server
+      return
     }
     const res = await readFont(filename, font)
     return new Response(new Uint8Array(res), {
@@ -119,8 +120,11 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
   }
 
   const devRoute = joinURL(nuxt.options.runtimeConfig.app.baseURL || nuxt.options.app.baseURL, context.assetsBaseURL)
+  // Nitro v3 mounts dev handlers as routes, behind the dev server's own middleware, which
+  // answers every request, so this has to be middleware to see font requests at all.
   addDevServerHandler({
     route: joinURL(devRoute, '**'),
+    middleware: true,
     handler: {
       nuxt: event => serveFont(event.req),
       nitro2: eventHandler(event => serveFont(toWebRequest(event))),
@@ -138,8 +142,8 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
         try {
           const h3evt = createEvent(req, res)
           const response = await serveFont(toWebRequest(h3evt))
-          if (response.status === 404) {
-            return next(createError({ statusCode: 404 }))
+          if (!response) {
+            return next()
           }
           await sendWebResponse(h3evt, response)
         }
@@ -199,8 +203,10 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
   const downloaded = new Set<string>()
   let queue = Promise.resolve()
   const flush = () => {
-    queue = queue.then(downloadFonts)
-    return queue
+    const pass = queue.then(downloadFonts)
+    // a failed pass must not stop later passes from downloading fonts
+    queue = pass.catch(() => {})
+    return pass
   }
 
   // TODO: refactor to use nitro storage when it can be cached between builds
@@ -211,36 +217,42 @@ export async function setupPublicAssetStrategy(storage: FontStorage, options: Mo
     }
 
     let banner = false
+    const failures: { font: RenderedFont, error: Error }[] = []
     for (const [filename, font] of context.renderedFontURLs) {
       if (downloaded.has(filename)) {
         continue
       }
       const key = 'data:fonts:' + filename
-      // Use storage to cache the font data between builds
-      let res = await storage.getItemRaw<Buffer>(key)
-      if (!res) {
-        if (!banner) {
-          banner = true
-          logger.info('Downloading fonts...')
-        }
-        logger.log(styleText('gray', '  ├─ ' + font.url))
-        try {
-          res = await readFontData(font, nuxt.options.rootDir)
-        }
-        catch (error) {
-          if (throwOnError) {
-            throw error
+      try {
+        // Use storage to cache the font data between builds
+        let res = await storage.getItemRaw<Buffer>(key)
+        if (!res) {
+          if (!banner) {
+            banner = true
+            logger.info('Downloading fonts...')
           }
-          logger.warn(`${(error as Error).message} This font will be missing from your build. Set \`fonts.throwOnError\` to \`true\` to fail the build instead.`)
-          continue
+          logger.log(styleText('gray', '  ├─ ' + font.url))
+          res = await readFontData(font, nuxt.options.rootDir)
+          await storage.setItemRaw(key, res)
         }
-        await storage.setItemRaw(key, res)
+        await fsp.writeFile(join(cacheDir, filename), res)
+        downloaded.add(filename)
       }
-      await fsp.writeFile(join(cacheDir, filename), res)
-      downloaded.add(filename)
+      catch (error) {
+        // one font failing must not keep the others out of the cache
+        failures.push({ font, error: error as Error })
+      }
     }
     if (banner) {
       logger.success('Fonts downloaded and cached.')
+    }
+    if (failures.length > 0) {
+      if (throwOnError) {
+        throw failures[0]!.error
+      }
+      for (const { font, error } of failures) {
+        logger.warn(`${error.message} This font will be missing from your build. Set \`fonts.throwOnError\` to \`true\` to fail the build instead. (${font.url})`)
+      }
     }
   }
 
