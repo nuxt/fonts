@@ -43,10 +43,14 @@
     "test:watch": "vitest watch"
   },
   "peerDependencies": {
+    "devframe": "^1.4.0",
     "lightningcss": "^1.33.0",
     "subset-font": "^2.9.0"
   },
   "peerDependenciesMeta": {
+    "devframe": {
+      "optional": true
+    },
     "lightningcss": {
       "optional": true
     },
@@ -57,7 +61,6 @@
   "dependencies": {
     "@nuxt/kit": "^4.7.1",
     "defu": "^6.1.7",
-    "devframe": "^1.4.0",
     "exsolve": "^1.2.0",
     "fontless": "^1.4.0",
     "h3": "^1.15.11",
@@ -83,6 +86,7 @@
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^5.1.2",
     "consola": "^3.4.2",
+    "devframe": "^1.4.0",
     "eslint": "^10.16.0",
     "lightningcss": "^1.33.0",
     "nitropack": "^2.14.0",
