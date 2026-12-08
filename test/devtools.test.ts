@@ -88,14 +88,17 @@ describe('devtools', () => {
     expect(String(warn.mock.calls[0]![0])).toContain('`devframe`')
   })
 
-  it('keeps the dev server running when devframe is installed but cannot load', async () => {
+  it('shows no tab and keeps the dev server running when devframe is installed but cannot load', async () => {
     resolution.devframe = 'broken'
     const { nuxt, callHook } = createNuxt()
-    const { middlewares } = await startLegacyDevtools(nuxt, callHook)
+    const { tabs, middlewares } = await startLegacyDevtools(nuxt, callHook)
 
-    // A restarted Vite server does not try again
+    // A restarted Vite server, or DevTools refreshing its tabs, does not try again
     await callHook('vite:serverCreated', { middlewares: { use: () => middlewares.push('again') } }, { isClient: true })
+    await callHook('devtools:customTabs', tabs)
 
+    // No tab pointing at a middleware that was never mounted
+    expect(tabs).toEqual([])
     expect(middlewares).toEqual([])
     expect(warn).toHaveBeenCalledTimes(1)
     expect(String(warn.mock.calls[0]![0])).toContain('could not load `devframe`')
