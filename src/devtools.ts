@@ -69,22 +69,32 @@ export async function setupDevtools(nuxt: Nuxt) {
     legacyDevtools = !isViteDevtools(nuxt)
   })
 
-  // Looked up once, and only for DevTools v3: projects on v4 never need the package
-  let devframePath: string | false | undefined
-  function legacyDevframe() {
-    if (devframePath === undefined) {
-      devframePath = resolveDevframe(nuxt.options.rootDir) || false
-      if (!devframePath) {
+  // Loaded once, and only for DevTools v3: projects on v4 never need the package. Both the tab
+  // and its middleware wait for the load, so a `devframe` that fails to load shows no tab.
+  let devframe: Promise<typeof import('devframe/initiate').initDevframe | undefined> | undefined
+  function loadDevframe() {
+    return devframe ??= (async () => {
+      const path = resolveDevframe(nuxt.options.rootDir)
+      if (!path) {
         logger.warn('The Fonts tab in Nuxt DevTools v3 needs the `devframe` package, so it is not shown. Add `devframe` to your dev dependencies to see it, or update to Nuxt DevTools v4, which does not need it.')
+        return undefined
       }
-    }
-    return devframePath
+      try {
+        const { initDevframe }: typeof import('devframe/initiate') = await import(pathToFileURL(path).href)
+        return initDevframe
+      }
+      catch (error) {
+        // e.g. `devframe` installed but `h3` pinned to v1: the tab is not worth the dev server
+        logger.warn('The Fonts tab in Nuxt DevTools v3 could not load `devframe`, so it is not shown.', error)
+        return undefined
+      }
+    })()
   }
 
   const base = joinURL(nuxt.options.app.baseURL || '/', `/__${DEVTOOLS_ID}/`)
 
-  hook('devtools:customTabs', (tabs: LegacyCustomTab[]) => {
-    if (legacyDevtools && legacyDevframe()) {
+  hook('devtools:customTabs', async (tabs: LegacyCustomTab[]) => {
+    if (legacyDevtools && await loadDevframe()) {
       tabs.push({ name: DEVTOOLS_ID, title: DEVTOOLS_TITLE, icon: DEVTOOLS_ICON, view: { type: 'iframe', src: base } })
     }
   })
@@ -95,21 +105,11 @@ export async function setupDevtools(nuxt: Nuxt) {
     if (!isClient || !legacyDevtools) {
       return
     }
-    const path = legacyDevframe()
-    if (!path) {
+    const initDevframe = await loadDevframe()
+    if (!initDevframe) {
       return
     }
     await instance?.close()
-    let initDevframe: typeof import('devframe/initiate').initDevframe
-    try {
-      ({ initDevframe } = await import(pathToFileURL(path).href))
-    }
-    catch (error) {
-      // e.g. `devframe` installed but `h3` pinned to v1: the tab is not worth the dev server
-      devframePath = false
-      logger.warn('The Fonts tab in Nuxt DevTools v3 could not load `devframe`, so it is not shown.', error)
-      return
-    }
     const created = initDevframe(definition, { base: '/', ws: false, auth: false })
     server.middlewares.use(base, created.nodeMiddleware)
     instance = created
