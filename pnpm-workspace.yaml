@@ -7,8 +7,6 @@ overrides:
   "@nuxt/fonts": workspace:*
   "@nuxt/fonts>@nuxt/kit": 4.7.1
   "@nuxt/fonts>@nuxt/schema": 4.7.1
-  "@nuxt/nitro-server-nightly>@nuxt/kit": npm:@nuxt/kit-nightly@5x
-  "@nuxt/vite-builder-nightly>@nuxt/kit": npm:@nuxt/kit-nightly@5x
   "@types/node": ^26.6.11
   "@unocss/core": ^66.13.0
   "@unocss/nuxt": ^66.13.0
@@ -17,15 +15,6 @@ overrides:
   "@unocss/preset-mini": ^66.13.0
   "@unocss/reset": ^66.13.0
   nuxt-fonts-playground>nuxt: 4.7.1
-  # ecosystem-ci injects bare first-party overrides, which would otherwise reach inside
-  # the nightly subtree and mix 4.x kit/schema into the nuxt 5 playground
-  nuxt-fonts-playground-nuxt5>nuxt: npm:nuxt-nightly@5x
-  nuxt-fonts-fixture-nuxt5-global-css>nuxt: npm:nuxt-nightly@5x
-  nuxt-fonts-fixture-nuxt5-vite-server>nuxt: npm:nuxt-nightly@5x
-  "nuxt-nightly>@nuxt/kit": npm:@nuxt/kit-nightly@5x
-  "nuxt-nightly>@nuxt/nitro-server": npm:@nuxt/nitro-server-nightly@5x
-  "nuxt-nightly>@nuxt/schema": npm:@nuxt/schema-nightly@5x
-  "nuxt-nightly>@nuxt/vite-builder": npm:@nuxt/vite-builder-nightly@5x
   typescript: ^6.0.3
   unocss: ^66.13.0
   vite: ~8.4.0
@@ -41,7 +30,6 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - nuxt
-  - nuxt-nightly
   - '@nuxt/*'
   - vue
   - '@vue/*'
