@@ -39,13 +39,15 @@ export interface LocalProviderOptions {
 
 /**
  * Packages whose fonts the `npm` provider cannot resolve, or cannot resolve from disk: `geist`
- * ships no stylesheet for it to read, and `cal-sans` is only detected there when it is a declared
- * dependency of the project root, resolving to CDN URLs rather than the installed files. Scanned
- * automatically when installed, so that fonts distributed this way need no configuration.
+ * ships no stylesheet for it to read, and `cal-sans` and `allo-font` are only detected there when
+ * they are a declared dependency of the project root, resolving to CDN URLs rather than the
+ * installed files. Scanned automatically when installed, so that fonts distributed this way need
+ * no configuration.
  */
 const knownFontPackages = [
   'geist',
   'cal-sans',
+  'allo-font',
 ]
 
 /**

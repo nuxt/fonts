@@ -376,6 +376,8 @@ describe('local font provider', () => {
     const cleanup = await createFixture('known-package', [
       'node_modules/geist/dist/fonts/geist-sans/Geist-Bold.woff2',
       'node_modules/cal-sans/fonts/webfonts/CalSans-SemiBold.woff2',
+      'node_modules/allo-font/fonts/webfonts/AlloVariable.woff2',
+      'node_modules/allo-font/fonts/webfonts/Allo-BoldOblique.woff2',
     ])
     const provider = await setupFixture([], { rootDir: join(fixturePath, 'known-package') })
 
@@ -396,6 +398,28 @@ describe('local font provider', () => {
       subsets: ['latin'],
       formats: ['woff2'],
     }).then(r => r.fonts)).toHaveLength(1)
+
+    expect(await provider.resolveFont('Allo', {
+      weights: ['100 900'],
+      styles: ['normal'],
+      subsets: ['latin'],
+      formats: ['woff2'],
+    }).then(r => r.fonts)).toMatchObject([{
+      weight: '100 900',
+      style: 'normal',
+      src: [{ url: pathToFileURL(join(fixturePath, 'known-package/node_modules/allo-font/fonts/webfonts/AlloVariable.woff2')).href }],
+    }])
+
+    expect(await provider.resolveFont('Allo', {
+      weights: ['700'],
+      styles: ['oblique'],
+      subsets: ['latin'],
+      formats: ['woff2'],
+    }).then(r => r.fonts)).toMatchObject([{
+      weight: '700',
+      style: 'oblique',
+      src: [{ url: pathToFileURL(join(fixturePath, 'known-package/node_modules/allo-font/fonts/webfonts/Allo-BoldOblique.woff2')).href }],
+    }])
 
     await cleanup()
   })
